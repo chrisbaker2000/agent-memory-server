@@ -206,6 +206,21 @@ class TestFinding22_EnforceTopicsNonDeterminism:
         result = enforce_topics(["zzz_not_a_real_topic_xyz"])
         assert result == []
 
+    def test_enforce_topics_keeps_operational_stale_flag(self):
+        """stale_flagged is a maintenance marker, not vocabulary.
+
+        A later topic rewrite must keep the exact tag and still drop junk.
+        """
+        from agent_memory_server.extraction import enforce_topics
+
+        assert enforce_topics(["stale_flagged"]) == ["stale_flagged"]
+        assert enforce_topics(["STALE_FLAGGED"]) == ["stale_flagged"]
+        assert enforce_topics(["  Stale_Flagged "]) == ["stale_flagged"]
+        assert enforce_topics(
+            ["home", "stale_flagged", "zzz_not_a_real_topic_xyz"]
+        ) == ["home", "stale_flagged"]
+        assert enforce_topics(["stale_flagged_extra"]) == []
+
     def test_enforce_topics_drops_long_descriptions(self):
         """Topics >30 chars with spaces are dropped (likely sentences)."""
         from agent_memory_server.extraction import enforce_topics
