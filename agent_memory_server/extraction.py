@@ -418,6 +418,13 @@ MAX_ENTITY_COUNT = _limits.get("max_entity_count", 30)
 # Controlled topic vocabulary — loaded from shared config.
 # Stored as a set for O(1) lookup, with a sorted list for deterministic
 # iteration in substring matching (set iteration order is non-deterministic).
+# Maintenance markers written into the topics field by the homelab nightly
+# scripts (scripts/memory_common.py OPERATIONAL_TOPIC_TAGS). Duplicated here
+# because this package cannot import that module. Exact match only, after
+# strip/lower, before synonym and word-boundary matching. Not vocabulary:
+# do not add stale_flagged to memory-vocabulary.json.
+OPERATIONAL_TOPIC_TAGS = frozenset({"stale_flagged"})
+
 CONTROLLED_TOPICS: set[str] = set(
     _vocab.get(
         "controlled_topics",
@@ -753,15 +760,16 @@ def enforce_topics(topics: list[str]) -> list[str]:
     Enforce the controlled topic vocabulary on a list of topics.
 
     1. Lowercase and strip
-    2. Direct match against CONTROLLED_TOPICS (O(1) set lookup)
-    3. Map known synonyms via TOPIC_MAP
-    4. Word-boundary match against CONTROLLED_TOPICS_SORTED (longest-first
+    2. Keep an exact operational marker (OPERATIONAL_TOPIC_TAGS)
+    3. Direct match against CONTROLLED_TOPICS (O(1) set lookup)
+    4. Map known synonyms via TOPIC_MAP
+    5. Word-boundary match against CONTROLLED_TOPICS_SORTED (longest-first
        for deterministic resolution when a topic contains multiple
        controlled-topic substrings, e.g. "home_security")
-    5. Deduplicate
-    6. Drop unrecognized terms
+    6. Deduplicate
+    7. Drop unrecognized terms
 
-    Step 4 uses word-boundary anchors (whitespace, underscore, hyphen, slash)
+    Step 5 uses word-boundary anchors (whitespace, underscore, hyphen, slash)
     rather than bare ``in`` to prevent short topics like "ai" from matching
     inside unrelated words like "email" or "maintain".
 
@@ -778,6 +786,13 @@ def enforce_topics(topics: list[str]) -> list[str]:
     for topic in topics:
         topic = topic.strip().lower()
         if not topic:
+            continue
+
+        # Operational marker. Exact tag, preserved across a topic rewrite.
+        if topic in OPERATIONAL_TOPIC_TAGS:
+            if topic not in seen:
+                seen.add(topic)
+                cleaned.append(topic)
             continue
 
         # Drop long descriptions (>30 chars with spaces — likely sentences)
