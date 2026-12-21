@@ -380,6 +380,7 @@ class Settings(BaseSettings):
     # retired model (LAB-379) and memory operations still work if the env vars
     # fail to export.
     generation_model: str = "anthropic/claude-haiku-5-5"
+    fallback_generation_model: str | None = None
     embedding_model: str = "text-embedding-3-small"
 
     # Cloud
