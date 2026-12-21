@@ -12,6 +12,7 @@ affecting any code that uses this class. The backend implementation details
 from __future__ import annotations
 
 import logging
+import os
 from typing import TYPE_CHECKING, Any
 
 from litellm import acompletion, aembedding
@@ -29,6 +30,9 @@ if TYPE_CHECKING:
 
 
 logger = logging.getLogger(__name__)
+
+_DEFAULT_OLLAMA_API_BASE = "http://127.0.0.1:11434"
+_DEFAULT_OLLAMA_NUM_CTX = 65536
 
 
 class LLMClient:
@@ -122,7 +126,38 @@ class LLMClient:
         # Merge provider-specific kwargs
         call_kwargs.update(kwargs)
 
-        response = await acompletion(**call_kwargs)
+        try:
+            response = await acompletion(**call_kwargs)
+        except Exception as primary_err:
+            from agent_memory_server.config import settings
+
+            fallback_model = (settings.fallback_generation_model or "").strip()
+            if not fallback_model or fallback_model == model:
+                raise
+            logger.warning(
+                "Primary LLM call failed for %s (%s); falling back to %s",
+                model,
+                primary_err,
+                fallback_model,
+            )
+            fallback_kwargs = dict(call_kwargs)
+            fallback_kwargs["model"] = fallback_model
+            fallback_kwargs.pop("api_key", None)
+            fallback_kwargs.pop("api_base", None)
+            if fallback_model.startswith(("ollama/", "ollama_chat/")):
+                fallback_kwargs["api_base"] = (
+                    os.environ.get("OLLAMA_API_BASE") or ""
+                ).strip() or _DEFAULT_OLLAMA_API_BASE
+                fallback_kwargs.setdefault("think", False)
+                raw_ctx = (os.environ.get("OLLAMA_NUM_CTX") or "").strip()
+                try:
+                    num_ctx = int(raw_ctx) if raw_ctx else _DEFAULT_OLLAMA_NUM_CTX
+                except ValueError:
+                    num_ctx = _DEFAULT_OLLAMA_NUM_CTX
+                fallback_kwargs.setdefault(
+                    "num_ctx", num_ctx if num_ctx > 0 else _DEFAULT_OLLAMA_NUM_CTX
+                )
+            response = await acompletion(**fallback_kwargs)
 
         return ChatCompletionResponse(
             content=response.choices[0].message.content or "",
