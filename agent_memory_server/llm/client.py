@@ -32,7 +32,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger(__name__)
 
 _DEFAULT_OLLAMA_API_BASE = "http://127.0.0.1:11434"
-_DEFAULT_OLLAMA_NUM_CTX = 65536
+_DEFAULT_OLLAMA_NUM_CTX = 131072
 
 
 class LLMClient:
