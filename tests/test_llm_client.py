@@ -664,6 +664,7 @@ class TestLLMClientFallback:
             settings, "fallback_generation_model", "ollama_chat/gemma4:26b-a4b-it-qat"
         )
         monkeypatch.setenv("OLLAMA_API_BASE", "http://127.0.0.1:11434")
+        monkeypatch.delenv("OLLAMA_NUM_CTX", raising=False)
 
         fallback_resp = MagicMock()
         fallback_resp.choices = [MagicMock()]
@@ -682,7 +683,9 @@ class TestLLMClientFallback:
                 raise ConnectionError("Anthropic API unreachable")
             return fallback_resp
 
-        with patch("agent_memory_server.llm.client.acompletion", side_effect=_fake_acompletion):
+        with patch(
+            "agent_memory_server.llm.client.acompletion", side_effect=_fake_acompletion
+        ):
             res = await LLMClient.create_chat_completion(
                 model="anthropic/claude-haiku-5-5",
                 messages=[{"role": "user", "content": "hello"}],
@@ -742,6 +745,89 @@ class TestLLMClientFallback:
         assert calls[1]["num_ctx"] == 32768
 
     @pytest.mark.asyncio
+    @pytest.mark.parametrize("bad_ctx", ["abc", "0", "-100"])
+    async def test_ollama_fallback_handles_whitespace_base_and_invalid_num_ctx(
+        self, monkeypatch, bad_ctx
+    ):
+        from agent_memory_server.config import settings
+
+        monkeypatch.setattr(
+            settings, "fallback_generation_model", "ollama_chat/gemma4:26b-a4b-it-qat"
+        )
+        monkeypatch.setenv("OLLAMA_API_BASE", "   ")
+        monkeypatch.setenv("OLLAMA_NUM_CTX", bad_ctx)
+
+        fallback_resp = MagicMock()
+        fallback_resp.choices = [MagicMock()]
+        fallback_resp.choices[0].message.content = '{"ok": true}'
+        fallback_resp.choices[0].finish_reason = "stop"
+        fallback_resp.usage = MagicMock(
+            prompt_tokens=5, completion_tokens=3, total_tokens=8
+        )
+        fallback_resp.model = "ollama_chat/gemma4:26b-a4b-it-qat"
+
+        calls: list[dict] = []
+
+        async def _fake_acompletion(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise ConnectionError("offline")
+            return fallback_resp
+
+        with patch(
+            "agent_memory_server.llm.client.acompletion", side_effect=_fake_acompletion
+        ):
+            await LLMClient.create_chat_completion(
+                model="anthropic/claude-haiku-5-5",
+                messages=[{"role": "user", "content": "hi"}],
+            )
+
+        assert calls[1]["api_base"] == "http://127.0.0.1:11434"
+        assert calls[1]["num_ctx"] == 65536
+
+    @pytest.mark.asyncio
+    async def test_non_ollama_fallback_strips_primary_key_and_base(self, monkeypatch):
+        from agent_memory_server.config import settings
+
+        monkeypatch.setattr(
+            settings, "fallback_generation_model", "openai/gpt-5.4-mini"
+        )
+
+        fallback_resp = MagicMock()
+        fallback_resp.choices = [MagicMock()]
+        fallback_resp.choices[0].message.content = '{"ok": true}'
+        fallback_resp.choices[0].finish_reason = "stop"
+        fallback_resp.usage = MagicMock(
+            prompt_tokens=5, completion_tokens=3, total_tokens=8
+        )
+        fallback_resp.model = "openai/gpt-5.4-mini"
+
+        calls: list[dict] = []
+
+        async def _fake_acompletion(**kwargs):
+            calls.append(kwargs)
+            if len(calls) == 1:
+                raise ConnectionError("primary down")
+            return fallback_resp
+
+        with patch(
+            "agent_memory_server.llm.client.acompletion", side_effect=_fake_acompletion
+        ):
+            await LLMClient.create_chat_completion(
+                model="anthropic/claude-haiku-5-5",
+                messages=[{"role": "user", "content": "hi"}],
+                api_base="https://custom-primary.example",
+                api_key="primary-key",  # pragma: allowlist secret
+            )
+
+        assert len(calls) == 2
+        assert calls[1]["model"] == "openai/gpt-5.4-mini"
+        assert "api_key" not in calls[1]
+        assert "api_base" not in calls[1]
+        assert "think" not in calls[1]
+        assert "num_ctx" not in calls[1]
+
+    @pytest.mark.asyncio
     async def test_propagates_when_both_primary_and_fallback_fail(self, monkeypatch):
         from agent_memory_server.config import settings
 
@@ -751,7 +837,10 @@ class TestLLMClientFallback:
         with patch(
             "agent_memory_server.llm.client.acompletion",
             new_callable=AsyncMock,
-            side_effect=[ConnectionError("cloud down"), TimeoutError("ollama timed out")],
+            side_effect=[
+                ConnectionError("cloud down"),
+                TimeoutError("ollama timed out"),
+            ],
         ) as mock_acomp:
             with pytest.raises(TimeoutError, match="ollama timed out"):
                 await LLMClient.create_chat_completion(

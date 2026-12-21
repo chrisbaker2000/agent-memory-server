@@ -31,6 +31,9 @@ if TYPE_CHECKING:
 
 logger = logging.getLogger(__name__)
 
+_DEFAULT_OLLAMA_API_BASE = "http://127.0.0.1:11434"
+_DEFAULT_OLLAMA_NUM_CTX = 65536
+
 
 class LLMClient:
     """
@@ -143,15 +146,17 @@ class LLMClient:
             fallback_kwargs.pop("api_base", None)
             if fallback_model.startswith(("ollama/", "ollama_chat/")):
                 fallback_kwargs["api_base"] = (
-                    os.environ.get("OLLAMA_API_BASE") or "http://127.0.0.1:11434"
-                )
+                    os.environ.get("OLLAMA_API_BASE") or ""
+                ).strip() or _DEFAULT_OLLAMA_API_BASE
                 fallback_kwargs.setdefault("think", False)
                 raw_ctx = (os.environ.get("OLLAMA_NUM_CTX") or "").strip()
                 try:
-                    num_ctx = int(raw_ctx) if raw_ctx else 65536
+                    num_ctx = int(raw_ctx) if raw_ctx else _DEFAULT_OLLAMA_NUM_CTX
                 except ValueError:
-                    num_ctx = 65536
-                fallback_kwargs.setdefault("num_ctx", num_ctx if num_ctx > 0 else 65536)
+                    num_ctx = _DEFAULT_OLLAMA_NUM_CTX
+                fallback_kwargs.setdefault(
+                    "num_ctx", num_ctx if num_ctx > 0 else _DEFAULT_OLLAMA_NUM_CTX
+                )
             response = await acompletion(**fallback_kwargs)
 
         return ChatCompletionResponse(
