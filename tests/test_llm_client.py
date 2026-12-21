@@ -698,7 +698,7 @@ class TestLLMClientFallback:
         assert calls[1]["model"] == "ollama_chat/gemma4:26b-a4b-it-qat"
         assert calls[1]["api_base"] == "http://127.0.0.1:11434"
         assert calls[1]["think"] is False
-        assert calls[1]["num_ctx"] == 65536
+        assert calls[1]["num_ctx"] == 131072
         assert "api_key" not in calls[1]
         assert calls[1]["response_format"] == {"type": "json_object"}
         assert res.content == '{"memories": []}'
@@ -783,7 +783,7 @@ class TestLLMClientFallback:
             )
 
         assert calls[1]["api_base"] == "http://127.0.0.1:11434"
-        assert calls[1]["num_ctx"] == 65536
+        assert calls[1]["num_ctx"] == 131072
 
     @pytest.mark.asyncio
     async def test_non_ollama_fallback_strips_primary_key_and_base(self, monkeypatch):
